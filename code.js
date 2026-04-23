@@ -650,10 +650,127 @@ function collectImageIdsFromComposition(comp) {
   return ids;
 }
 
+function collectScreenNodes(selection) {
+  const compositionRoot = selection.length > 0 ? computeBoundsFromRenderables(expandGroupsWithAncestors(sortByDocumentOrder(selection))) : null;
+  const offsetX = compositionRoot ? compositionRoot.offsetX : 0;
+  const offsetY = compositionRoot ? compositionRoot.offsetY : 0;
+  return selection
+    .filter((node) => !!node && node.visible !== false)
+    .map((node) => ({
+      id: sanitizeSvgId(node.id),
+      name: node.name || 'Untitled Screen',
+      figmaNodeId: node.id,
+      bounds: {
+        x: typeof node.x === 'number' ? node.x : 0,
+        y: typeof node.y === 'number' ? node.y : 0,
+        width: typeof node.width === 'number' ? node.width : 0,
+        height: typeof node.height === 'number' ? node.height : 0
+      },
+      relativeBounds: {
+        x: (typeof node.x === 'number' ? node.x : 0) - offsetX,
+        y: (typeof node.y === 'number' ? node.y : 0) - offsetY,
+        width: typeof node.width === 'number' ? node.width : 0,
+        height: typeof node.height === 'number' ? node.height : 0
+      }
+    }));
+}
+
+function walkSceneNode(node, visit) {
+  if (!node || node.visible === false) return;
+  visit(node);
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) {
+      walkSceneNode(child, visit);
+    }
+  }
+}
+
+function findOwningScreenId(node, selectedScreenIds) {
+  let current = node;
+  while (current) {
+    const currentId = current.id ? sanitizeSvgId(current.id) : null;
+    if (currentId && selectedScreenIds.has(currentId)) return currentId;
+    current = current.parent || null;
+  }
+  return null;
+}
+
+function mapPrototypeActionToTransition(action) {
+  const nav = action && action.transition;
+  const transition = {
+    type: 'instant',
+    durationMs: 0
+  };
+  if (!nav || typeof nav !== 'object') return transition;
+
+  const easing = String(nav.easing || '').toUpperCase();
+  if (String(nav.type || '').toUpperCase() === 'DISSOLVE') {
+    transition.type = 'dissolve';
+  } else if (String(nav.type || '').toUpperCase() === 'MOVE_IN') {
+    if (easing.includes('LEFT')) transition.type = 'slide-left';
+    else if (easing.includes('RIGHT')) transition.type = 'slide-right';
+    else if (easing.includes('UP')) transition.type = 'slide-up';
+    else if (easing.includes('DOWN')) transition.type = 'slide-down';
+  }
+  if (typeof nav.duration === 'number' && isFinite(nav.duration)) {
+    transition.durationMs = Math.max(0, Math.round(nav.duration * 1000));
+  }
+  return transition;
+}
+
+function collectPrototypeEdges(selection) {
+  const selectedScreenIds = new Set(
+    selection
+      .filter((node) => !!node && node.visible !== false)
+      .map((node) => sanitizeSvgId(node.id))
+  );
+  const edges = [];
+  for (const root of selection) {
+    walkSceneNode(root, (node) => {
+      const reactions = Array.isArray(node && node.reactions) ? node.reactions : [];
+      if (!reactions.length) return;
+      const fromScreenId = findOwningScreenId(node, selectedScreenIds);
+      if (!fromScreenId) return;
+      for (const reaction of reactions) {
+        const action = reaction && reaction.action;
+        if (!action || typeof action.destinationId !== 'string') continue;
+        edges.push({
+          sourceNodeId: sanitizeSvgId(node.id),
+          fromScreenId,
+          toScreenId: sanitizeSvgId(action.destinationId),
+          triggerType: normalizeTriggerType(reaction),
+          transition: mapPrototypeActionToTransition(action)
+        });
+      }
+    });
+  }
+  return edges;
+}
+
+function normalizeTriggerType(reaction) {
+  const trigger = reaction && reaction.trigger;
+  const type = String(trigger && trigger.type || '').toUpperCase();
+  if (type === 'ON_DRAG') return 'drag';
+  if (type === 'ON_KEY_DOWN') return 'key';
+  if (type === 'AFTER_TIMEOUT') return 'auto';
+  return 'click';
+}
+
+function buildScreenGraphDraftFromSelection(selection) {
+  return {
+    pageId: figma.currentPage.id,
+    pageName: figma.currentPage.name,
+    screens: collectScreenNodes(selection),
+    prototypeEdges: collectPrototypeEdges(selection)
+  };
+}
+
 async function notifyComposition() {
+  const selection = figma.currentPage.selection || [];
   const composition = await buildCompositionFromSelection();
   const imageIds = composition ? collectImageIdsFromComposition(composition) : [];
-  figma.ui.postMessage({ type: 'send-composition', composition, imageIds });
+  const screenGraphDraft = buildScreenGraphDraftFromSelection(selection);
+  figma.ui.postMessage({ type: 'send-composition', composition, imageIds, screenGraphDraft });
 }
 
 // Initial send

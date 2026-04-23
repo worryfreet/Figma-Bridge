@@ -92,6 +92,7 @@
     <link rel="stylesheet" href="/styles/sidebar.css" />
     <link rel="stylesheet" href="/styles/properties.css" />
     <link rel="stylesheet" href="/styles/preview.css" />
+    <link rel="stylesheet" href="/styles/prototype.css" />
     <link rel="stylesheet" href="/styles/settings.css" />
 
     <link rel="stylesheet" href="/libs/styles/github-dark.min.css" id="highlightTheme" />
@@ -104,6 +105,9 @@
         </button>
         <button class="activity-btn" id="filesBtn" title="Files" data-i18n="sidebar.files">
           <img src="/icons/file-html.svg" alt="Files">
+        </button>
+        <button class="activity-btn" id="prototypeBtn" title="Prototype">
+          <img src="/icons/link.svg" alt="Prototype">
         </button>
 
         <button class="activity-btn" id="activitySettingsBtn" title="Settings" data-i18n="sidebar.settings">
@@ -159,6 +163,17 @@
                 <span data-i18n="settings.cache">Cache</span>
               </div>
             </div>
+          </div>
+        </div>
+
+        <div class="view-panel hidden" id="prototypeView" data-view="prototype">
+          <div class="sidebar-header">
+            <button class="sidebar-collapse-btn" title="Collapse Sidebar">
+              <img src="/icons/sidebar.svg" alt="Collapse Sidebar">
+            </button>
+          </div>
+          <div class="content">
+            <div id="prototypeSidebar" class="prototype-sidebar"></div>
           </div>
         </div>
       </aside>
@@ -376,6 +391,16 @@
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+
+        <div class="content-panel hidden" id="prototypeContentView" data-view="prototype">
+          <div class="prototype-layout">
+            <div class="stage-wrap">
+              <iframe id="prototypePreviewFrame" title="Prototype Screen Preview" sandbox="allow-same-origin allow-scripts"></iframe>
+              <div id="prototypeOverlayHost" class="overlay-host" aria-hidden="false"></div>
+            </div>
+            <aside class="prototype-inspector" id="prototypeInspector"></aside>
           </div>
         </div>
       </div>

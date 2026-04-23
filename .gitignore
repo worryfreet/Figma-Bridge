@@ -2,7 +2,7 @@
 node_modules/
 
 # Build output
-output/
+output*/
 dist/
 build/
 
@@ -48,3 +48,5 @@ CLAUDE.md
 docs/
 .claude/
 .agent/
+.agentdocs/
+.superpowers/

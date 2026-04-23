@@ -15,7 +15,8 @@
   min-height: 0;
 }
 
-iframe#previewFrame { 
+iframe#previewFrame,
+iframe#prototypePreviewFrame { 
   border: 0; 
   background: transparent; 
   position: absolute; 

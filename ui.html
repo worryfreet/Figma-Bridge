@@ -165,6 +165,7 @@
         if (!msg) return;
         if (msg.type === 'send-composition') {
           const comp = msg.composition || null;
+          const screenGraphDraft = msg.screenGraphDraft || null;
           const imageIds = Array.isArray(msg.imageIds) ? msg.imageIds : [];
           const hasChildren = comp && Array.isArray(comp.children) && comp.children.length > 0;
           if (hasChildren) {
@@ -280,7 +281,8 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ 
                 composition: comp,
-                figmaRender: figmaRender
+                figmaRender: figmaRender,
+                screenGraphDraft: screenGraphDraft
               })
             });
           } catch (e) {

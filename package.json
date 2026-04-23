@@ -18,6 +18,8 @@
     "render-content": "ts-node src/cli/render-content.ts",
     "diff-images": "ts-node src/cli/diff-images.ts",
     "test-fixtures": "ts-node src/cli/test-fixtures.ts",
+    "test:unit": "ts-node tests/unit/screen-graph.test.ts && ts-node tests/unit/storage.test.ts",
+    "test:integration": "ts-node tests/integration/prototype-api.test.ts",
     "lint": "eslint src/**/*.ts",
     "lint:fix": "eslint src/**/*.ts --fix"
   },

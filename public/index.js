@@ -4,6 +4,7 @@ import { fit, updateStrokeScale, updateDebugOverlayVisibility, toggleRenderBound
 import { attachPreviewInteractions, highlightByLayerId, clearHighlight, selectLayer, clearSelection } from './interactions.js';
 import { applyTheme, initSettings, getCurrentSettings, loadCacheStats } from './settings.js';
 import ToolbarManager from './toolbar.js';
+import { renderPrototypeSidebar, renderPrototypeInspector } from './prototype.js';
 
 const FILE_ICONS = {
   '.html': '/icons/file-html.svg',
@@ -26,12 +27,15 @@ const sidebarToggleBtn = document.getElementById('sidebarToggle');
       const activitySettingsBtn = document.getElementById('activitySettingsBtn');
       const filesBtn = document.getElementById('filesBtn');
       const layersBtn = document.getElementById('layersBtn');
+      const prototypeBtn = document.getElementById('prototypeBtn');
       const layersView = document.getElementById('layersView');
       const filesView = document.getElementById('filesView');
       const settingsView = document.getElementById('settingsView');
+      const prototypeView = document.getElementById('prototypeView');
       const canvasView = document.getElementById('canvasView');
       const codeView = document.getElementById('codeView');
       const settingsContentView = document.getElementById('settingsContentView');
+      const prototypeContentView = document.getElementById('prototypeContentView');
       const fileTree = document.getElementById('fileTree');
       const codeContent = document.getElementById('codeContent');
       const codeFilename = document.getElementById('codeFilename');
@@ -46,6 +50,9 @@ const sidebarToggleBtn = document.getElementById('sidebarToggle');
       const layersFilter = document.getElementById('layersFilter');
       const searchToggleBtn = document.getElementById('searchToggleBtn');
       const propertiesContent = document.getElementById('propertiesContent');
+      const prototypeSidebar = document.getElementById('prototypeSidebar');
+      const prototypeInspector = document.getElementById('prototypeInspector');
+      const prototypePreviewFrame = document.getElementById('prototypePreviewFrame');
 
 const state = {
         html: null,
@@ -63,7 +70,11 @@ const state = {
         currentView: 'layers',
         files: [],
         selectedFile: null,
-        debugMode: false
+        debugMode: false,
+        prototypeGraph: null,
+        prototypeUserGraph: null,
+        selectedScreenId: null,
+        selectedEdgeId: null
       };
 
 const VIEW_CONFIG = {
@@ -114,6 +125,19 @@ const VIEW_CONFIG = {
       state.sidebarCollapsed = false;
       state.propertiesCollapsed = true;
       loadCacheStats();
+    }
+  },
+  prototype: {
+    btn: prototypeBtn,
+    sidebar: prototypeView,
+    content: prototypeContentView,
+    showProperties: false,
+    onEnter: async () => {
+      await loadPrototypeGraph();
+      mainElement.classList.remove('sidebar-collapsed');
+      mainElement.classList.add('properties-collapsed');
+      state.sidebarCollapsed = false;
+      state.propertiesCollapsed = true;
     }
   }
 };
@@ -166,6 +190,12 @@ function update(changes = {}) {
   if ((changes.html || changes.composition || changes.ir) && state.currentView === 'files' && state.selectedFile) {
     loadFileContent(state.selectedFile);
   }
+
+  if (changes.prototypeGraph || changes.selectedScreenId || changes.selectedEdgeId) {
+    renderPrototypeSidebar(prototypeSidebar, state.prototypeGraph, state.selectedScreenId);
+    renderPrototypeInspector(prototypeInspector, state.prototypeGraph, state.selectedScreenId, state.selectedEdgeId);
+    syncPrototypePreview();
+  }
 }
 
 function mergePayloadIntoState(payload, keyPrefix = '') {
@@ -198,6 +228,92 @@ function mergePayloadIntoState(payload, keyPrefix = '') {
           } catch {}
         });
       }
+
+async function loadPrototypeGraph() {
+  try {
+    const response = await fetch('/api/prototype/graph');
+    const payload = await response.json();
+    const graph = payload && payload.resolved ? payload.resolved : null;
+    update({
+      prototypeGraph: graph,
+      prototypeUserGraph: payload && payload.user ? payload.user : null,
+      selectedScreenId: graph && Array.isArray(graph.screens) && graph.screens.length > 0 ? graph.screens[0].id : null,
+      selectedEdgeId: null
+    });
+  } catch (error) {
+    console.error('Failed to load prototype graph:', error);
+  }
+}
+
+async function savePrototypeGraphUser(userGraph) {
+  const response = await fetch('/api/prototype/graph/user', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(userGraph)
+  });
+  return response.json();
+}
+
+function syncPrototypePreview() {
+  if (!prototypePreviewFrame || !state.html || !state.prototypeGraph || !state.selectedScreenId) return;
+  const screen = Array.isArray(state.prototypeGraph.screens)
+    ? state.prototypeGraph.screens.find((item) => item.id === state.selectedScreenId)
+    : null;
+  if (!screen) return;
+  const crop = screen.relativeBounds || screen.bounds;
+
+  const croppedHtml = buildPrototypeScreenHtml(state.html, screen);
+  prototypePreviewFrame.setAttribute('srcdoc', croppedHtml);
+  const onLoad = () => {
+    fit(
+      prototypePreviewFrame,
+      prototypePreviewFrame.parentElement,
+      { baseWidth: crop.width, baseHeight: crop.height, scale: 1 },
+      null
+    );
+    prototypePreviewFrame.removeEventListener('load', onLoad);
+  };
+  prototypePreviewFrame.addEventListener('load', onLoad);
+}
+
+function buildPrototypeScreenHtml(html, screen) {
+  const crop = screen.relativeBounds || screen.bounds;
+  const left = -crop.x;
+  const top = -crop.y;
+  const baseHref = '<base href="/">';
+  const viewportStyle = `
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: ${crop.width}px;
+        height: ${crop.height}px;
+        overflow: hidden;
+        background: transparent;
+      }
+      .prototype-screen-viewport {
+        position: relative;
+        width: ${crop.width}px;
+        height: ${crop.height}px;
+        overflow: hidden;
+      }
+      .prototype-screen-offset {
+        position: absolute;
+        left: ${left}px;
+        top: ${top}px;
+      }
+    </style>
+  `;
+
+  const withHead = html.includes(baseHref)
+    ? html.replace(baseHref, baseHref + viewportStyle)
+    : html.replace('</head>', `${baseHref}${viewportStyle}</head>`);
+
+  return withHead.replace(
+    /<body>/i,
+    '<body><div class="prototype-screen-viewport"><div class="prototype-screen-offset">'
+  ).replace(/<\/body>/i, '</div></div></body>');
+}
 
 function injectDebugIntoFrame(previewFrame, state) {
         try {
@@ -821,6 +937,84 @@ if (settingsNav && settingsContentScroll) {
 Object.entries(VIEW_CONFIG).forEach(([name, cfg]) => {
   cfg.btn && cfg.btn.addEventListener('click', () => switchView(name));
 });
+
+if (prototypeSidebar) {
+  prototypeSidebar.addEventListener('click', (e) => {
+    const item = e.target.closest('[data-screen-id]');
+    if (!item) return;
+    update({
+      selectedScreenId: item.dataset.screenId || null,
+      selectedEdgeId: null
+    });
+  });
+}
+
+if (prototypeInspector) {
+  prototypeInspector.addEventListener('click', async (e) => {
+    const edgeItem = e.target.closest('[data-edge-id]');
+    if (edgeItem) {
+      const edgeId = edgeItem.dataset.edgeId || null;
+      update({ selectedEdgeId: edgeId });
+    }
+
+    const confirmBtn = e.target.closest('[data-action="confirm-edge"]');
+    if (confirmBtn) {
+      const edgeId = confirmBtn.dataset.edgeId || null;
+      if (!edgeId) return;
+      const targetSelect = prototypeInspector.querySelector('#proto-target-screen');
+      const transitionSelect = prototypeInspector.querySelector('#proto-transition-type');
+      const nextUserGraph = structuredClone(state.prototypeUserGraph || { edgeOverrides: {}, addedEdges: [], screenOverrides: {} });
+      nextUserGraph.edgeOverrides[edgeId] = {
+        ...(nextUserGraph.edgeOverrides[edgeId] || {}),
+        toScreenId: targetSelect ? targetSelect.value : undefined,
+        needsReview: false,
+        transition: {
+          ...(nextUserGraph.edgeOverrides[edgeId]?.transition || {}),
+          type: transitionSelect ? transitionSelect.value : 'instant',
+          source: 'user'
+        }
+      };
+      const payload = await savePrototypeGraphUser(nextUserGraph);
+      update({
+        prototypeUserGraph: nextUserGraph,
+        prototypeGraph: payload.resolved || state.prototypeGraph
+      });
+      return;
+    }
+
+    const createBtn = e.target.closest('[data-action="create-edge"]');
+    if (!createBtn) return;
+    const screenId = createBtn.dataset.screenId || state.selectedScreenId;
+    const targetSelect = prototypeInspector.querySelector('#proto-target-screen');
+    const transitionSelect = prototypeInspector.querySelector('#proto-transition-type');
+    if (!screenId || !targetSelect || !targetSelect.value) return;
+    const nextUserGraph = structuredClone(state.prototypeUserGraph || { edgeOverrides: {}, addedEdges: [], screenOverrides: {} });
+    nextUserGraph.addedEdges = Array.isArray(nextUserGraph.addedEdges) ? nextUserGraph.addedEdges : [];
+    const newEdgeId = `manual-${screenId}-${targetSelect.value}`;
+    nextUserGraph.addedEdges = nextUserGraph.addedEdges.filter((edge) => edge.id !== newEdgeId);
+    nextUserGraph.addedEdges.push({
+      id: newEdgeId,
+      fromScreenId: screenId,
+      toScreenId: targetSelect.value,
+      triggerNodeId: `manual-${screenId}`,
+      triggerType: 'click',
+      transition: {
+        type: transitionSelect ? transitionSelect.value : 'instant',
+        durationMs: 0,
+        source: 'user'
+      },
+      source: 'user',
+      confidence: 1,
+      needsReview: false
+    });
+    const payload = await savePrototypeGraphUser(nextUserGraph);
+    update({
+      prototypeUserGraph: nextUserGraph,
+      prototypeGraph: payload.resolved || state.prototypeGraph,
+      selectedEdgeId: newEdgeId
+    });
+  });
+}
 
 window.toolbarManager = new ToolbarManager();
 window.toolbarManager.init();

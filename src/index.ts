@@ -10,6 +10,9 @@ import { UPLOAD_DIR } from './imageService';
 import * as SvgService from './svgService';
 import { warmupChineseFontsMapping, extractFontsFromComposition } from './utils/fonts';
 import { getCacheStats, clearCache } from './cacheService';
+import { buildScreenGraphDraft, mergeGraphOverrides } from './prototype/screen-graph';
+import { readGeneratedGraph, readResolvedGraph, readUserGraph, writeGeneratedGraph, writeResolvedGraph, writeUserGraph } from './prototype/storage';
+import { exportPrototypeBundle } from './prototype/exporter';
 
 function loadEnvFile() {
   const envPath = path.join(process.cwd(), '.env');
@@ -119,6 +122,50 @@ app.get('/api/config', (_req, res) => {
   res.json({
     debugMode: DEBUG_ENABLED
   });
+});
+
+app.get('/api/prototype/graph', (_req, res) => {
+  try {
+    const generated = readGeneratedGraph();
+    const user = readUserGraph();
+    res.json({
+      generated,
+      user,
+      resolved: generated ? mergeGraphOverrides(generated, user) : null
+    });
+  } catch (e: any) {
+    res.status(500).json({ error: String(e?.message || e) });
+  }
+});
+
+app.post('/api/prototype/graph/user', (req, res) => {
+  try {
+    const nextUser = req.body || { edgeOverrides: {}, screenOverrides: {} };
+    writeUserGraph(nextUser);
+    const generated = readGeneratedGraph();
+    const resolved = generated ? mergeGraphOverrides(generated, readUserGraph()) : null;
+    if (resolved) writeResolvedGraph(resolved);
+    res.json({ success: true, resolved });
+  } catch (e: any) {
+    res.status(500).json({ error: String(e?.message || e) });
+  }
+});
+
+app.post('/api/prototype/export', (_req, res) => {
+  try {
+    const graph = readResolvedGraph();
+    if (!graph) {
+      return res.status(400).json({ error: 'Resolved graph not found' });
+    }
+    const screens = graph.screens.map((screen) => ({
+      id: screen.id,
+      html: `<div data-screen-id="${screen.id}" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#fff;color:#111;">${screen.name}</div>`
+    }));
+    const outputDir = exportPrototypeBundle({ graph, screens });
+    res.json({ success: true, outputDir });
+  } catch (e: any) {
+    res.status(500).json({ error: String(e?.message || e) });
+  }
 });
 
 function ensureDebugDir() {
@@ -564,6 +611,7 @@ app.get('/api/languages/:code', (req, res) => {
 app.post('/api/composition', async (req, res) => {
   const originalPayload = req.body ?? null;
   const composition = originalPayload?.composition ?? null;
+  const screenGraphDraft = originalPayload?.screenGraphDraft ?? null;
 
   if (!composition) {
     res.status(400).json({ error: 'composition payload missing' });
@@ -698,6 +746,17 @@ app.post('/api/composition', async (req, res) => {
     baseWidth: renderRes.baseWidth,
     baseHeight: renderRes.baseHeight,
   });
+
+  try {
+    if (screenGraphDraft) {
+      const generatedGraph = buildScreenGraphDraft(screenGraphDraft);
+      writeGeneratedGraph(generatedGraph);
+      const resolvedGraph = mergeGraphOverrides(generatedGraph, readUserGraph());
+      writeResolvedGraph(resolvedGraph);
+    }
+  } catch (e) {
+    console.warn('[prototype] failed to persist graph draft', e);
+  }
   res.status(204).end();
 });
 
